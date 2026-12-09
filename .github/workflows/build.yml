@@ -5,6 +5,8 @@ on:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -28,7 +30,7 @@ jobs:
           git clone --depth 1 --recursive --shallow-submodules https://github.com/riscv-software-src/riscv-tests "$RUNNER_TEMP/riscv-tests"
           scripts/build-riscv-tests.sh "$RUNNER_TEMP/riscv-tests" "$RUNNER_TEMP/rvt"
       - name: Unit tests + riscv-tests
-        run: ./gradlew :core:test :cli:installDist -PwithAndroid=false
+        run: ./gradlew :core:test :cli:installDist :cli:distZip -PwithAndroid=false
         env:
           RISCV_TESTS_DIR: ${{ runner.temp }}/rvt
       - name: Build C examples and run them
@@ -49,6 +51,11 @@ jobs:
         with:
           name: rvemu-cli
           path: cli/build/install/rvemu/
+      - name: Attach CLI to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: cli/build/distributions/rvemu.zip
 
   android:
     name: Android APK
