@@ -47,7 +47,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         const val UART_IRQ = 10
         const val VIRTIO_IRQ = 1
         const val TIMEBASE_HZ = 10_000_000L
-        const val ISA_STRING = "rv64imafdc_zicsr_zifencei"
+        const val ISA_STRING = "rv64imafdc_zicntr_zicsr_zifencei_sstc_svadu"
     }
 
     interface Listener {
@@ -243,6 +243,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
             cpu.medeleg = 0xB1FFL // everything except ecall from S/M and non-existent causes
             cpu.mideleg = 0x222L
             cpu.mcounteren = 7
+            cpu.debugWriteCsr(Csr.MENVCFG, Csr.MENVCFG_STCE)
             cpu.setPrivilege(Cpu.PRIV_S)
         }
         clint.update()
@@ -296,7 +297,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
                     str("compatible", "riscv")
                     str("riscv,isa", ISA_STRING)
                     str("riscv,isa-base", "rv64i")
-                    str("riscv,isa-extensions", "i", "m", "a", "f", "d", "c", "zicsr", "zifencei", "zicntr")
+                    str("riscv,isa-extensions", "i", "m", "a", "f", "d", "c", "zicntr", "zicsr", "zifencei", "sstc", "svadu")
                     str("mmu-type", "riscv,sv48")
                     node("interrupt-controller") {
                         u32("#interrupt-cells", 1)
@@ -397,6 +398,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
             nsRemainder = delta % 100
         }
         clint.update()
+        cpu.updateSstc(clint.mtime)
     }
 
     private fun checkToHost(): Boolean {
@@ -509,6 +511,13 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         return n
     }
 
+    /** Earliest pending timer compare value (mtimecmp or Sstc stimecmp), or -1 if none. */
+    private fun nextTimerEvent(): Long {
+        var n = clint.mtimecmp
+        if ((cpu.menvcfg and Csr.MENVCFG_STCE) != 0L && java.lang.Long.compareUnsigned(cpu.stimecmp, n) < 0) n = cpu.stimecmp
+        return n
+    }
+
     /** Called when the hart is idle (WFI or waiting for console input). */
     private fun idle() {
         if (waitingForInput) {
@@ -528,9 +537,11 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         if (config.timeMode == TimeMode.INSTRUCTIONS) {
             // Fast-forward to the next timer event.
             if (!cpu.wakeupPending()) {
-                if (clint.mtimecmp != -1L && java.lang.Long.compareUnsigned(clint.mtimecmp, clint.mtime) > 0) {
-                    clint.mtime = clint.mtimecmp
+                val next = nextTimerEvent()
+                if (next != -1L && java.lang.Long.compareUnsigned(next, clint.mtime) > 0) {
+                    clint.mtime = next
                     clint.update()
+                    cpu.updateSstc(clint.mtime)
                 } else if (!uart.hasInput()) {
                     if (thread == null) {
                         halt("Hart is waiting for an interrupt that can never arrive (WFI)", null)
@@ -540,8 +551,9 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
             return
         }
         // Real time: sleep until the timer is due (max 5 ms) or input arrives.
-        val ticks = clint.mtimecmp - clint.mtime
-        val sleepNs = if (clint.mtimecmp == -1L || ticks <= 0) 5_000_000L else minOf(ticks * 100, 5_000_000L)
+        val next = nextTimerEvent()
+        val ticks = next - clint.mtime
+        val sleepNs = if (next == -1L || ticks <= 0) 5_000_000L else minOf(ticks * 100, 5_000_000L)
         if (sleepNs > 50_000) synchronized(lock) { lock.wait(sleepNs / 1_000_000, (sleepNs % 1_000_000).toInt()) }
         advanceTime(0)
         bus.tick()

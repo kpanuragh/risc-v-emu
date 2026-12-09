@@ -14,12 +14,12 @@ kotlin {
 }
 
 dependencies {
-    testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }
 
 tasks.test {
     useJUnit()
-    systemProperty("rvemu.testdata", rootProject.file("testdata").absolutePath)
+    System.getenv("RISCV_TESTS_DIR")?.let { systemProperty("rvemu.riscvTests", it) }
+    maxHeapSize = "1g"
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

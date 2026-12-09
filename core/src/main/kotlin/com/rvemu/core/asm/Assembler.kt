@@ -274,9 +274,9 @@ class Assembler {
             // Assign section bases in kind order
             var addr = base
             val order = sections.indices.sortedWith(compareBy({ sections[it].kind }, { it }))
-            for (si in order) {
+            for ((k, si) in order.withIndex()) {
                 val s = sections[si]
-                addr = (addr + s.align - 1) and (s.align - 1).inv()
+                if (k > 0) addr = (addr + s.align - 1) and (s.align - 1).inv()
                 s.base = addr
                 addr += s.size
             }

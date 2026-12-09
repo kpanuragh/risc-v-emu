@@ -97,6 +97,9 @@ class Cpu(val bus: Bus) : IrqLines {
     var senvcfg = 0L
     var satp = 0L
         private set
+    var stimecmp = -1L
+    /** Sstc: STIP driven by time >= stimecmp (when menvcfg.STCE is set). */
+    private var sstcStip = false
     private val pmpcfg = LongArray(8)
     private val pmpaddr = LongArray(16)
 
@@ -136,7 +139,15 @@ class Cpu(val bus: Bus) : IrqLines {
     private var fetchVpn = -1L
     private var fetchRamOff = -1L
 
-    val mip: Long get() = mipSw or mipHw
+    private val stceOn get() = (menvcfg and Csr.MENVCFG_STCE) != 0L
+    private val swMask get() = if (stceOn) (1L shl Csr.MIP_STIP).inv() else -1L
+
+    val mip: Long get() = (mipSw and swMask) or mipHw or (if (sstcStip) 1L shl Csr.MIP_STIP else 0L)
+
+    /** Re-evaluate the Sstc timer comparison against the current time. */
+    fun updateSstc(time: Long) {
+        sstcStip = stceOn && java.lang.Long.compareUnsigned(time, stimecmp) >= 0
+    }
 
     override fun setLine(mipBit: Int, level: Boolean) {
         val bit = 1L shl mipBit
@@ -150,7 +161,8 @@ class Cpu(val bus: Bus) : IrqLines {
         mstatus = (2L shl 32) or (2L shl 34) or (1L shl 13) // UXL=SXL=64, FS=initial
         medeleg = 0; mideleg = 0; mie = 0; mipSw = 0
         mtvec = 0; mscratch = 0; mepc = 0; mcause = 0; mtval = 0
-        mcounteren = 0; menvcfg = 0; mcountinhibit = 0
+        mcounteren = 0; menvcfg = Csr.MENVCFG_ADUE; mcountinhibit = 0
+        stimecmp = -1L; sstcStip = false
         stvec = 0; sscratch = 0; sepc = 0; scause = 0; stval = 0; scounteren = 0; senvcfg = 0
         satp = 0
         pmpcfg.fill(0); pmpaddr.fill(0)
@@ -357,7 +369,7 @@ class Cpu(val bus: Bus) : IrqLines {
 
     /** Returns the interrupt cause to take, or -1. */
     fun pendingInterrupt(): Int {
-        val pend = (mipSw or mipHw) and mie
+        val pend = mip and mie
         if (pend == 0L) return -1
         val mEnabled = priv < PRIV_M || (mstatus and MSTATUS_MIE) != 0L
         val mPend = pend and mideleg.inv()
@@ -374,7 +386,7 @@ class Cpu(val bus: Bus) : IrqLines {
     }
 
     /** True if any interrupt is pending and enabled in mie (regardless of global enables) — wakes WFI. */
-    fun wakeupPending(): Boolean = ((mipSw or mipHw) and mie) != 0L
+    fun wakeupPending(): Boolean = (mip and mie) != 0L
 
     fun takeTrap(cause: Long, tval: Long, interrupt: Boolean) {
         val code = cause.toInt()
@@ -424,6 +436,10 @@ class Cpu(val bus: Bus) : IrqLines {
         return true
     }
 
+    private fun checkStimecmp(inst: Int) {
+        if (priv < PRIV_M && (!stceOn || (mcounteren and 2L) == 0L)) illegal(inst)
+    }
+
     private fun fpEnabled() = (mstatus and MSTATUS_FS) != 0L
 
     internal fun markFpDirty() {
@@ -454,6 +470,9 @@ class Cpu(val bus: Bus) : IrqLines {
             Csr.SATP -> {
                 if (priv == PRIV_S && (mstatus and MSTATUS_TVM) != 0L) illegal(inst)
                 satp
+            }
+            Csr.STIMECMP -> {
+                checkStimecmp(inst); stimecmp
             }
             Csr.MVENDORID, Csr.MARCHID, Csr.MIMPID, Csr.MCONFIGPTR -> 0L
             Csr.MHARTID -> hartId
@@ -504,6 +523,9 @@ class Cpu(val bus: Bus) : IrqLines {
             Csr.STVEC -> stvec = if (value and 3L >= 2L) value and 3L.inv() else value
             Csr.SCOUNTEREN -> scounteren = value and 0xFFFFFFFFL
             Csr.SENVCFG -> senvcfg = value and 1L
+            Csr.STIMECMP -> {
+                checkStimecmp(inst); stimecmp = value; updateSstc(timeSource())
+            }
             Csr.SSCRATCH -> sscratch = value
             Csr.SEPC -> sepc = value and 1L.inv()
             Csr.SCAUSE -> scause = value
@@ -527,7 +549,10 @@ class Cpu(val bus: Bus) : IrqLines {
             Csr.MIE -> mie = value and 0xAAAL
             Csr.MTVEC -> mtvec = if (value and 3L >= 2L) value and 3L.inv() else value
             Csr.MCOUNTEREN -> mcounteren = value and 0xFFFFFFFFL
-            Csr.MENVCFG -> menvcfg = value and 1L
+            Csr.MENVCFG -> {
+                menvcfg = (value and (1L or Csr.MENVCFG_STCE)) or Csr.MENVCFG_ADUE
+                updateSstc(timeSource())
+            }
             Csr.MCOUNTINHIBIT -> mcountinhibit = value and 0xFFFFFFFDL
             Csr.MSCRATCH -> mscratch = value
             Csr.MEPC -> mepc = value and 1L.inv()
@@ -605,7 +630,7 @@ class Cpu(val bus: Bus) : IrqLines {
                 if (!wakeupPending()) break
                 waitingForInterrupt = false
             }
-            if ((mipSw or mipHw) and mie != 0L) {
+            if ((mipSw or mipHw or (if (sstcStip) 0x20L else 0L)) and mie != 0L) {
                 val irq = pendingInterrupt()
                 if (irq >= 0) takeTrap(irq.toLong(), 0, true)
             }

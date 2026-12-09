@@ -21,6 +21,7 @@ object Csr {
     const val STVAL = 0x143
     const val SIP = 0x144
     const val SATP = 0x180
+    const val STIMECMP = 0x14D
 
     // Machine
     const val MVENDORID = 0xF11
@@ -46,6 +47,9 @@ object Csr {
     const val PMPADDR0 = 0x3B0
     const val MCYCLE = 0xB00
     const val MINSTRET = 0xB02
+
+    const val MENVCFG_STCE = 1L shl 63
+    const val MENVCFG_ADUE = 1L shl 61
 
     // mip / mie bits
     const val MIP_SSIP = 1
@@ -100,7 +104,7 @@ object Csr {
         CYCLE to "cycle", TIME to "time", INSTRET to "instret",
         SSTATUS to "sstatus", SIE to "sie", STVEC to "stvec", SCOUNTEREN to "scounteren",
         SENVCFG to "senvcfg", SSCRATCH to "sscratch", SEPC to "sepc", SCAUSE to "scause",
-        STVAL to "stval", SIP to "sip", SATP to "satp",
+        STVAL to "stval", SIP to "sip", SATP to "satp", STIMECMP to "stimecmp",
         MVENDORID to "mvendorid", MARCHID to "marchid", MIMPID to "mimpid", MHARTID to "mhartid",
         MCONFIGPTR to "mconfigptr", MSTATUS to "mstatus", MISA to "misa", MEDELEG to "medeleg",
         MIDELEG to "mideleg", MIE to "mie", MTVEC to "mtvec", MCOUNTEREN to "mcounteren",

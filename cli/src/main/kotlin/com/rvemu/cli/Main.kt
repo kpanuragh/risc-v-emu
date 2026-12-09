@@ -33,6 +33,7 @@ Options:
   --dump-dtb <file>     Write the generated device tree blob and exit
   --disasm              Disassemble the loaded program and exit
   --stats               Print instruction count and speed at exit
+  --trace-traps         Log every trap (cause, pc, tval, privilege) to stderr
   -o <file>             With a .s input: write the assembled binary and exit
 """
 
@@ -52,6 +53,7 @@ fun main(args: Array<String>) {
     var dumpDtb: String? = null
     var disasm = false
     var stats = false
+    var traceTraps = false
     var output: String? = null
     var program: String? = null
 
@@ -74,6 +76,7 @@ fun main(args: Array<String>) {
             "--dump-dtb" -> dumpDtb = next()
             "--disasm" -> disasm = true
             "--stats" -> stats = true
+            "--trace-traps" -> traceTraps = true
             "-o" -> output = next()
             "-h", "--help" -> { println(USAGE); return }
             else -> if (a.startsWith("-")) { System.err.println("Unknown option $a"); exitProcess(2) } else program = a
@@ -125,6 +128,15 @@ fun main(args: Array<String>) {
             pc += len
         }
         return
+    }
+
+    if (traceTraps) {
+        m.cpu.trapListener = { cause, epc, tval ->
+            val c = m.cpu
+            val extra = if (cause == 8L || cause == 9L) " a7=${c.x[17]} a0=0x%x".format(c.x[10]) else ""
+            System.err.println("[trap] %s from %s pc=0x%x tval=0x%x%s".format(
+                com.rvemu.core.Csr.causeName(cause), com.rvemu.core.Cpu.PRIV_NAMES[c.priv], epc, tval, extra))
+        }
     }
 
     m.listener = object : Machine.Listener {

@@ -184,6 +184,7 @@ class VirtioBlock(private val bus: Bus, private val plic: Plic, private val irqI
         val type = r32(hdr.addr).toInt()
         val sector = r64(hdr.addr + 8)
         val statusDesc = chain.last()
+        if (System.getenv("RVEMU_TRACE_VIRTIO") != null) System.err.println("virtio req type=$type sector=$sector chain=${chain.map { "%x/%d/%x".format(it.addr, it.len, it.flags) }}")
         var written = 0
         var st = 0
         try {
