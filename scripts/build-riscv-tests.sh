@@ -7,7 +7,7 @@ SRC=${1:?riscv-tests path}
 OUT=${2:?output dir}
 mkdir -p "$OUT"
 CC=${CC:-clang}
-COMMON="--target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d -static -mcmodel=medany -fvisibility=hidden -msmall-data-limit=0 \
+COMMON="-Dtcontrol=0x7a5 --target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d -static -mcmodel=medany -fvisibility=hidden -msmall-data-limit=0 \
   -nostdlib -fuse-ld=lld -Wno-unused-command-line-argument"
 
 build_p() { # suite name

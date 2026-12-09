@@ -11,10 +11,10 @@ command-line tool (`rvemu`), which helps when developing on a PC.
 ## What it can do
 
 * **CPU**: RV64IMAFDC + Zicsr, Zifencei, Zicntr, Sstc, Svadu. It has machine, supervisor and
-  user modes, an Sv39/Sv48 MMU with hardware A/D updates, PMP CSRs, and IEEE-754 single and
+  user modes, an Sv39/Sv48 MMU with hardware A/D updates, PMP CSRs, Sdtrig CSRs (no triggers), and IEEE-754 single and
   double precision with exact flags and all rounding modes.
 * **Verified**:
-  * All 245 tests of the official [riscv-tests](https://github.com/riscv-software-src/riscv-tests)
+  * All 246 tests of the official [riscv-tests](https://github.com/riscv-software-src/riscv-tests)
     ISA suite pass: rv64ui/um/ua/uc/uf/ud/mi/si, both physical (`-p`) and virtual-memory (`-v`).
   * CI runs them on every push.
   * The unmodified MIT **xv6-riscv** kernel boots to its shell and passes `usertests`.

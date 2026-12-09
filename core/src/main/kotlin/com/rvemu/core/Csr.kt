@@ -29,6 +29,11 @@ object Csr {
     const val MIMPID = 0xF13
     const val MHARTID = 0xF14
     const val MCONFIGPTR = 0xF15
+    const val TSELECT = 0x7A0
+    const val TDATA1 = 0x7A1
+    const val TDATA2 = 0x7A2
+    const val TDATA3 = 0x7A3
+    const val TINFO = 0x7A4
     const val MSTATUS = 0x300
     const val MISA = 0x301
     const val MEDELEG = 0x302
@@ -111,6 +116,7 @@ object Csr {
         MENVCFG to "menvcfg", MCOUNTINHIBIT to "mcountinhibit", MSCRATCH to "mscratch",
         MEPC to "mepc", MCAUSE to "mcause", MTVAL to "mtval", MIP to "mip",
         MCYCLE to "mcycle", MINSTRET to "minstret",
+        TSELECT to "tselect", TDATA1 to "tdata1", TDATA2 to "tdata2", TDATA3 to "tdata3", TINFO to "tinfo",
     ) + (0 until 16).associate { (PMPCFG0 + it) to "pmpcfg$it" } +
         (0 until 64).associate { (PMPADDR0 + it) to "pmpaddr$it" } +
         (3..31).associate { (0xC00 + it) to "hpmcounter$it" } +

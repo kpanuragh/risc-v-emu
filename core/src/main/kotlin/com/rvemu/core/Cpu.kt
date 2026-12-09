@@ -486,6 +486,9 @@ class Cpu(val bus: Bus) : IrqLines {
             Csr.MENVCFG -> menvcfg
             Csr.MCOUNTINHIBIT -> mcountinhibit
             Csr.MSCRATCH -> mscratch
+            // Sdtrig with zero triggers: tselect/tdata exist, tdata1 type 0 = "no trigger".
+            Csr.TSELECT, Csr.TDATA1, Csr.TDATA2, Csr.TDATA3 -> 0L
+            Csr.TINFO -> 1L
             Csr.MEPC -> mepc
             Csr.MCAUSE -> mcause
             Csr.MTVAL -> mtval
@@ -555,6 +558,7 @@ class Cpu(val bus: Bus) : IrqLines {
             }
             Csr.MCOUNTINHIBIT -> mcountinhibit = value and 0xFFFFFFFDL
             Csr.MSCRATCH -> mscratch = value
+            Csr.TSELECT, Csr.TDATA1, Csr.TDATA2, Csr.TDATA3, Csr.TINFO -> {}
             Csr.MEPC -> mepc = value and 1L.inv()
             Csr.MCAUSE -> mcause = value
             Csr.MTVAL -> mtval = value
