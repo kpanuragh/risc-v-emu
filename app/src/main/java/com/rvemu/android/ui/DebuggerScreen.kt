@@ -138,7 +138,7 @@ private fun RegistersView(vm: EmulatorViewModel, tick: Long) {
         } else {
             item {
                 Text(
-                    "fcsr ${hex(vm.machine.cpu.debugReadCsr(Csr.FCSR) ?: 0, 2)}  (frm ${(vm.machine.cpu.debugReadCsr(Csr.FRM) ?: 0)}, fflags ${hex(vm.machine.cpu.debugReadCsr(Csr.FFLAGS) ?: 0, 2)})",
+                    "fcsr ${hex(vm.machine.cpu.debugReadCsr(Csr.FCSR) ?: 0L, 2)}  (frm ${(vm.machine.cpu.debugReadCsr(Csr.FRM) ?: 0L)}, fflags ${hex(vm.machine.cpu.debugReadCsr(Csr.FFLAGS) ?: 0L, 2)})",
                     style = mono.copy(color = CodeColors.comment),
                 )
             }
@@ -194,7 +194,7 @@ private fun privName(p: Int) = when (p) {
 }
 
 private fun decimalOrSymbol(vm: EmulatorViewModel, v: Long): String {
-    if (v in -9999..99999) return v.toString()
+    if (v in -9999L..99999L) return v.toString()
     return vm.machine.symbolize(v)?.let { "<$it>" } ?: ""
 }
 
@@ -375,13 +375,13 @@ private fun CsrView(vm: EmulatorViewModel, tick: Long) {
     )
     LazyColumn(Modifier.fillMaxSize().padding(6.dp)) {
         item {
-            val ms = cpu.debugReadCsr(Csr.MSTATUS) ?: 0
+            val ms = cpu.debugReadCsr(Csr.MSTATUS) ?: 0L
             Text("mstatus: " + decodeMstatus(ms), style = mono.copy(color = CodeColors.comment))
-            val mc = cpu.debugReadCsr(Csr.MCAUSE) ?: 0
-            val sc = cpu.debugReadCsr(Csr.SCAUSE) ?: 0
+            val mc = cpu.debugReadCsr(Csr.MCAUSE) ?: 0L
+            val sc = cpu.debugReadCsr(Csr.SCAUSE) ?: 0L
             Text("mcause: ${Csr.causeName(mc)}", style = mono.copy(color = CodeColors.comment))
             Text("scause: ${Csr.causeName(sc)}", style = mono.copy(color = CodeColors.comment))
-            val satp = cpu.debugReadCsr(Csr.SATP) ?: 0
+            val satp = cpu.debugReadCsr(Csr.SATP) ?: 0L
             val mode = when ((satp ushr 60).toInt()) { 0 -> "Bare"; 8 -> "Sv39"; 9 -> "Sv48"; else -> "?" }
             Text("satp: $mode root=0x${hex((satp and 0xFFFFFFFFFFFL) shl 12, 1)} asid=${(satp ushr 44) and 0xFFFF}", style = mono.copy(color = CodeColors.comment))
             Spacer(Modifier.size(6.dp))
