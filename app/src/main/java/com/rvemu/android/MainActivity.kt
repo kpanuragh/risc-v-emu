@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeveloperBoard
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rvemu.android.ui.ConsoleScreen
 import com.rvemu.android.ui.DebuggerScreen
+import com.rvemu.android.ui.DevicesScreen
 import com.rvemu.android.ui.EditorScreen
 import com.rvemu.android.ui.MachineScreen
 import com.rvemu.android.ui.RvEmuTheme
@@ -71,7 +73,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String) { CODE("Code"), CONSOLE("Console"), DEBUG("Debug"), MACHINE("Machine") }
+private enum class Tab(val label: String) { CODE("Code"), CONSOLE("Console"), DEVICES("Devices"), DEBUG("Debug"), MACHINE("Machine") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,6 +121,7 @@ private fun App(vm: EmulatorViewModel) {
                                 when (t) {
                                     Tab.CODE -> Icons.Filled.Code
                                     Tab.CONSOLE -> Icons.Filled.Terminal
+                                    Tab.DEVICES -> Icons.Filled.Devices
                                     Tab.DEBUG -> Icons.Filled.BugReport
                                     Tab.MACHINE -> Icons.Filled.DeveloperBoard
                                 },
@@ -137,6 +140,7 @@ private fun App(vm: EmulatorViewModel) {
                 when (Tab.entries[tab]) {
                     Tab.CODE -> EditorScreen(vm, onRun = { tab = Tab.CONSOLE.ordinal })
                     Tab.CONSOLE -> ConsoleScreen(vm)
+                    Tab.DEVICES -> DevicesScreen(vm, onManage = { tab = Tab.MACHINE.ordinal })
                     Tab.DEBUG -> DebuggerScreen(vm)
                     Tab.MACHINE -> MachineScreen(vm)
                 }

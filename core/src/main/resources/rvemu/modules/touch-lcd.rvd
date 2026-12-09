@@ -1,0 +1,68 @@
+# touch-lcd.rvd: a 320x240 colour LCD with a touch panel.
+#
+# The guest draws by writing RGB565 pixels into vram (2 bytes per pixel, row by row):
+#   pixel (x, y) lives at VRAM_BASE + (y * WIDTH + x) * 2
+# Touching the screen latches the position, sets INT_STATUS.TOUCH and, if
+# CTRL.TOUCH_IRQ is set, raises the interrupt until the guest clears INT_STATUS.
+
+device "touch-lcd" {
+    description "320x240 RGB565 colour LCD with touch panel"
+    compatible "rvemu,touch-lcd"
+
+    param WIDTH = 320
+    param HEIGHT = 240
+
+    irq
+    memory vram WIDTH * HEIGHT * 2
+
+    register ID         @ 0x00 : ro  reset 0x4C434430 "Identification: 'LCD0'"
+    register INFO       @ 0x04 : ro  reset (WIDTH << 16) | HEIGHT "Panel size" { W[31:16], H[15:0] }
+    register CTRL       @ 0x08 : rw  reset 0b011 { ENABLE[0], BACKLIGHT[1], TOUCH_IRQ[2] }
+    register STATUS     @ 0x0C : ro  "Live touch state" { DOWN[0] }
+    register INT_STATUS @ 0x10 : w1c "Write 1 to clear" { TOUCH[0] }
+    register TOUCH_X    @ 0x14 : ro
+    register TOUCH_Y    @ 0x18 : ro
+    register FILL_COLOR @ 0x1C : rw  "RGB565 colour used by CMD_FILL"
+    register CMD        @ 0x20 : wo  "1 = fill the whole screen with FILL_COLOR"
+
+    var i
+
+    display screen {
+        width WIDTH
+        height HEIGHT
+        format rgb565
+        source vram
+        enable CTRL.ENABLE && CTRL.BACKLIGHT
+        touch
+    }
+
+    dt "width" = WIDTH
+    dt "height" = HEIGHT
+
+    on touch(x, y, down) {
+        TOUCH_X = x
+        TOUCH_Y = y
+        STATUS.DOWN = down
+        INT_STATUS.TOUCH = 1
+        if CTRL.TOUCH_IRQ { irq.raise() }
+    }
+
+    on write INT_STATUS {
+        if INT_STATUS == 0 { irq.lower() }
+    }
+
+    on write CTRL {
+        if !CTRL.TOUCH_IRQ { irq.lower() }
+    }
+
+    # A tiny "graphics accelerator": fill the screen in hardware.
+    on write CMD {
+        if value == 1 {
+            i = 0
+            while i < WIDTH * HEIGHT {
+                vram.u16[i] = FILL_COLOR
+                i += 1
+            }
+        }
+    }
+}

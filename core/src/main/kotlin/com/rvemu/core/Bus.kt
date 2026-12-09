@@ -13,6 +13,9 @@ interface Device {
     /** Called periodically by the machine (from the CPU thread). */
     fun tick() {}
     fun reset() {}
+
+    /** True for memory-like devices the debugger may read without side effects. */
+    val peekable: Boolean get() = false
 }
 
 class BusFault(val addr: Long) : RuntimeException() {
@@ -75,6 +78,11 @@ class Bus(val ram: Ram) {
         mappings = (mappings + Mapping(base, device)).sortedBy { it.base }.toTypedArray()
     }
 
+    fun unmap(device: Device) {
+        mappings = mappings.filter { it.device !== device }.toTypedArray()
+        last = null
+    }
+
     val devices: List<Pair<Long, Device>> get() = mappings.map { it.base to it.device }
 
     private fun find(addr: Long): Mapping? {
@@ -126,7 +134,7 @@ class Bus(val ram: Ram) {
         if (ram.contains(addr, 1)) ram.read8((addr - ram.base).toInt()).toInt()
         else {
             val m = find(addr)
-            if (m != null && m.device is Rom) read(addr, 1).toInt() else null
+            if (m != null && (m.device is Rom || m.device.peekable)) read(addr, 1).toInt() else null
         }
     } catch (e: BusFault) {
         null

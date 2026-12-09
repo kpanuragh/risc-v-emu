@@ -1,0 +1,37 @@
+# keyboard.rvd: a keyboard controller with a 16-entry event FIFO.
+#
+#   STATUS.COUNT  number of queued events
+#   DATA          read to pop one event: bit 31 = valid, bit 16 = released, bits 15:0 = key code
+#   CTRL.IRQ_EN   interrupt while the FIFO is not empty
+# Key codes: Unicode for characters, 8 backspace, 9 tab, 10 enter, 27 escape,
+# 0x100..0x103 arrow up/down/left/right.
+
+device "keyboard" {
+    description "Keyboard controller with event FIFO and interrupt"
+    compatible "rvemu,keyboard"
+    irq
+    keyboard
+    fifo keys 16
+
+    register STATUS @ 0x00 : ro { COUNT[7:0], OVERFLOW[8] }
+    register DATA   @ 0x04 : ro "Read pops one event"
+    register CTRL   @ 0x08 : rw reset 0 { IRQ_EN[0] }
+
+    on key(code, down) {
+        if keys.full {
+            STATUS.OVERFLOW = 1
+        } else {
+            keys.push(code | (down ? 0 : 0x10000))
+        }
+        STATUS.COUNT = keys.count
+        irq.set(CTRL.IRQ_EN && !keys.empty)
+    }
+
+    on read DATA {
+        DATA = keys.empty ? 0 : (keys.pop() | 0x80000000)
+        STATUS.COUNT = keys.count
+        irq.set(CTRL.IRQ_EN && !keys.empty)
+    }
+
+    on write CTRL { irq.set(CTRL.IRQ_EN && !keys.empty) }
+}

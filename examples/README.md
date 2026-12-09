@@ -15,6 +15,8 @@ and are listed in the app under **Code → ⋮ → Examples**. The CLI runs them
 | `timer_interrupt.s` | `mtvec` trap handler, CLINT timer interrupts | M-mode |
 | `paging_sv39.s` | Sv39 page tables, dropping to S-mode, page faults | M-mode |
 | `float.s` | F/D extensions | M-mode |
+| `touch_paint.s` | frame buffer drawing, touch interrupts through the PLIC (attach `touch-lcd`) | M-mode |
+| `gpio_leds.s` | LEDs and buttons on the `gpio-board` module | M-mode |
 | `sbi_kernel.s` | S-mode kernel using SBI console, timer, shutdown | S-mode + SBI |
 
 ## C

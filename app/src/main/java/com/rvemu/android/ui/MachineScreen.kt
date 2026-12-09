@@ -88,6 +88,8 @@ fun MachineScreen(vm: EmulatorViewModel) {
             )
         }
 
+        Section("Hardware modules") { HardwareModulesSection(vm) }
+
         Section("Hardware") {
             Text("RAM", fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,6 +174,8 @@ fun MachineScreen(vm: EmulatorViewModel) {
                 "0x0C000000" to "PLIC (context 0 = M, 1 = S)",
                 "0x10000000" to "UART 16550 (IRQ 10)",
                 "0x10001000" to "virtio-mmio block device (IRQ 1)",
+                "0x10010000" to "Hardware modules: registers (in attach order)",
+                "0x30000000" to "Hardware modules: memory (frame buffers...), IRQs from 32",
                 "0x80000000" to "RAM (${vm.ramMb} MiB), DTB at the top",
                 "tohost" to "HTIF: tohost symbol supported (riscv-tests)",
             )

@@ -47,6 +47,14 @@ command-line tool (`rvemu`), which helps when developing on a PC.
   * memory viewer (virtual or physical)
   * decoded CSRs
   * a clear message on unhandled traps, e.g. "load page fault at pc=… in my_func+0x10"
+* **Pluggable hardware modules**: describe a peripheral in **RVD**, a small hardware
+  description language, and plug it in at run time, with no rebuild.
+  * The language covers registers and bit fields, memory, interrupts, behaviour scripts, and a
+    screen, touch panel, buttons, LEDs, sliders or keyboard the user can interact with.
+  * Modules get addresses, interrupt lines and device tree nodes automatically.
+  * Built-in modules: touch LCD, GPIO LED/button board, keyboard, sensors, RTC (Goldfish) and a
+    Linux `simple-framebuffer`.
+  * See [docs/hardware-modules.md](docs/hardware-modules.md).
 * **GDB stub**: debug from `gdb` / `gdb-multiarch` on a PC over Wi-Fi or `adb forward`.
 * **Conveniences for learning**:
   * Linux-style `read`/`write`/`exit` ecalls for programs without a trap handler.
@@ -60,6 +68,7 @@ command-line tool (`rvemu`), which helps when developing on a PC.
 |-----|---|
 | **Code** | Assembly editor with syntax highlighting, line numbers, and error markers. Toolbar: Build (assemble), Run (assemble + reset + run). Menu: open/save files, built-in examples, export the assembled binary. While debugging, the current line is highlighted. |
 | **Console** | VT100 terminal attached to the UART. Raw-key mode sends each keystroke as you type it, and a key row has Esc, Tab, Ctrl-C/D/Z and the arrows. Line mode sends a whole line at once. |
+| **Devices** | Attached hardware modules: their screens (touch them), LEDs, buttons, sliders, keyboard, live registers and device log |
 | **Debug** | Registers, Code (tap a line to set a breakpoint), Memory, CSRs |
 | **Machine** | Open ELF/raw programs, firmware and disk images. Set RAM size, boot mode, timer mode, syscall emulation and the kernel command line. Start the GDB server. Memory map reference. |
 
@@ -89,6 +98,8 @@ The app runs on Android 8.0 (API 26) and newer.
 | `0x0C00_0000` | PLIC: 1 hart, context 0 = M, context 1 = S |
 | `0x1000_0000` | UART 16550, IRQ 10 |
 | `0x1000_1000` | virtio-mmio v2 block device, IRQ 1 |
+| `0x1001_0000` | Hardware module registers (attach order), PLIC IRQs from 32 |
+| `0x3000_0000` | Hardware module memory (frame buffers…) |
 | `0x8000_0000` | RAM (16–512 MiB); device tree at the top |
 
 ## System call emulation
@@ -123,6 +134,7 @@ cli/build/install/rvemu/bin/rvemu hello.s                 # assemble and run
 cli/build/install/rvemu/bin/rvemu --sbi kernel.elf        # S-mode kernel with built-in SBI
 cli/build/install/rvemu/bin/rvemu --gdb 1234 prog.elf     # wait for gdb
 cli/build/install/rvemu/bin/rvemu --disasm prog.elf
+cli/build/install/rvemu/bin/rvemu --module touch-lcd --display paint.s   # window with the LCD
 cli/build/install/rvemu/bin/rvemu --help
 ```
 

@@ -1,0 +1,43 @@
+# rtc.rvd: real-time clock with alarm, register-compatible with the Goldfish RTC,
+# so the Linux "rtc-goldfish" driver works unchanged.
+#
+#   TIME_LOW/TIME_HIGH  nanoseconds since 1970 (read TIME_LOW first: it latches TIME_HIGH)
+#   ALARM_HIGH then ALARM_LOW  arm the alarm (absolute time in ns)
+
+device "rtc" {
+    description "Real-time clock with alarm interrupt (Goldfish RTC compatible)"
+    compatible "google,goldfish-rtc"
+    irq
+    timer alarm
+
+    register TIME_LOW        @ 0x00 : ro
+    register TIME_HIGH       @ 0x04 : ro
+    register ALARM_LOW       @ 0x08 : rw
+    register ALARM_HIGH      @ 0x0C : rw
+    register IRQ_ENABLED     @ 0x10 : rw
+    register CLEAR_ALARM     @ 0x14 : wo
+    register ALARM_STATUS    @ 0x18 : ro
+    register CLEAR_INTERRUPT @ 0x1C : wo
+
+    var t
+
+    on read TIME_LOW {
+        t = wall_ns()
+        TIME_LOW = t & 0xFFFFFFFF
+        TIME_HIGH = t >>> 32
+    }
+
+    on write ALARM_LOW {
+        t = (ALARM_HIGH << 32) | ALARM_LOW
+        ALARM_STATUS = 1
+        alarm.once(max(0, t - wall_ns()))
+    }
+
+    on timer alarm {
+        ALARM_STATUS = 0
+        if IRQ_ENABLED { irq.raise() }
+    }
+
+    on write CLEAR_ALARM { alarm.stop(); ALARM_STATUS = 0 }
+    on write CLEAR_INTERRUPT { irq.lower() }
+}

@@ -1,5 +1,12 @@
 package com.rvemu.core
 
+import com.rvemu.core.hw.EStr
+import com.rvemu.core.hw.HwError
+import com.rvemu.core.hw.HwHost
+import com.rvemu.core.hw.HwModule
+import com.rvemu.core.hw.ModuleDef
+import com.rvemu.core.hw.Placement
+
 import java.util.concurrent.locks.LockSupport
 
 enum class BootMode {
@@ -47,12 +54,20 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         const val UART_IRQ = 10
         const val VIRTIO_IRQ = 1
         const val TIMEBASE_HZ = 10_000_000L
+        /** Hardware modules: register windows, memory regions and interrupt lines are assigned from here. */
+        const val MODULE_REG_BASE = 0x10010000L
+        const val MODULE_REG_END = 0x10100000L
+        const val MODULE_MEM_BASE = 0x30000000L
+        const val MODULE_MEM_END = 0x40000000L
+        const val MODULE_IRQ_BASE = 32
         const val ISA_STRING = "rv64imafdc_zicntr_zicsr_zifencei_sstc_svadu"
     }
 
     interface Listener {
         fun onOutput(b: Int) {}
         fun onStateChanged(state: MachineState, reason: String?) {}
+        /** A message from a hardware module (its log(...) calls and script errors). */
+        fun onDeviceLog(module: String, message: String) {}
     }
 
     class Image(val name: String, val bytes: ByteArray, val loadAddr: Long?, val isElf: Boolean, val entry: Long? = null)
@@ -68,6 +83,88 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
     private val bootRom = Rom("bootrom", ByteArray(0x100))
 
     var listener: Listener? = null
+
+    // =====================================================================
+    // Pluggable hardware modules (.rvd)
+    // =====================================================================
+
+    /** Attached hardware modules, in attach order (which decides their addresses). */
+    val modules: List<HwModule> get() = moduleList
+    private val moduleList = ArrayList<HwModule>()
+
+    private val moduleHost = object : HwHost {
+        override fun nowNs(): Long = clint.mtime * (1_000_000_000L / TIMEBASE_HZ)
+        override fun setIrq(line: Int, level: Boolean) = plic.setSource(line, level)
+        override fun busRead(addr: Long, width: Int): Long = try { bus.read(addr, width) } catch (e: BusFault) { 0L }
+        override fun busWrite(addr: Long, width: Int, value: Long) {
+            try { bus.write(addr, width, value) } catch (e: BusFault) {}
+        }
+        override fun log(module: String, message: String) { listener?.onDeviceLog(module, message) }
+        override fun wake() { synchronized(lock) { lock.notifyAll() } }
+    }
+
+    /**
+     * Plug in a hardware module. Registers, memories and interrupts are assigned automatically
+     * (see [MODULE_REG_BASE], [MODULE_MEM_BASE], [MODULE_IRQ_BASE]); the device tree is rebuilt
+     * on the next [reset]. Throws [HwError] if the module is invalid or does not fit.
+     */
+    fun attachModule(def: ModuleDef, instanceName: String? = null, params: Map<String, Long> = emptyMap()): HwModule {
+        val base = instanceName ?: def.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")
+        var name = base
+        var n = 1
+        while (moduleList.any { it.instanceName == name }) name = "$base${n++}"
+        val m = HwModule(def, name, params, moduleHost)
+        moduleList += m
+        try {
+            layoutModules()
+        } catch (e: HwError) {
+            moduleList.remove(m); layoutModules(); throw e
+        }
+        m.reset()
+        return m
+    }
+
+    fun detachModule(m: HwModule) {
+        if (moduleList.remove(m)) {
+            m.window?.let { bus.unmap(it) }
+            m.memories.forEach { bus.unmap(it) }
+            layoutModules()
+        }
+    }
+
+    fun detachAllModules() = moduleList.toList().forEach { detachModule(it) }
+
+    private fun layoutModules() {
+        for (m in moduleList) {
+            m.window?.let { bus.unmap(it) }
+            m.memories.forEach { bus.unmap(it) }
+        }
+        var regNext = MODULE_REG_BASE
+        var memNext = MODULE_MEM_BASE
+        var irqNext = MODULE_IRQ_BASE
+        for (m in moduleList) {
+            var base = 0L
+            m.window?.let { w ->
+                val align = maxOf(0x1000L, java.lang.Long.highestOneBit(w.size - 1) shl 1).coerceAtLeast(0x1000L)
+                base = (regNext + align - 1) and (align - 1).inv()
+                regNext = base + w.size
+                if (regNext > MODULE_REG_END) throw HwError(0, "not enough register space for module ${m.instanceName}")
+                bus.map(base, w)
+            }
+            val memBases = m.memories.map { r ->
+                val b = (memNext + 0xFFFF) and 0xFFFFL.inv()
+                memNext = b + r.size
+                if (memNext > MODULE_MEM_END) throw HwError(0, "not enough memory space for module ${m.instanceName}")
+                bus.map(b, r)
+                b
+            }
+            val irqs = m.irqNames.map {
+                if (irqNext >= plic.numSources) throw HwError(0, "no free interrupt lines for module ${m.instanceName}")
+                irqNext++
+            }
+            m.placement = Placement(base, memBases, irqs)
+        }
+    }
 
     // Loaded images
     var program: Image? = null
@@ -196,6 +293,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         if (wasRunning) pause()
         ram.clear()
         bus.reset()
+        for (m in moduleList) m.reset()
         symbols.clear()
         haltReason = null
         exitCode = null
@@ -268,6 +366,29 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         for (k in 0 until 8) b[0x18 + k] = (entry ushr (8 * k)).toByte()
         for (k in 0 until 8) b[0x20 + k] = (dtbAddr ushr (8 * k)).toByte()
         return b
+    }
+
+    private fun moduleNode(soc: FdtBuilder.Node, m: HwModule) {
+        val p = m.placement ?: return
+        val unit = if (m.window != null) p.base else p.memBases.firstOrNull() ?: return
+        soc.node("${m.instanceName.replace('_', '-')}@${java.lang.Long.toHexString(unit)}") {
+            str("compatible", *m.def.compatible.toTypedArray())
+            val reg = ArrayList<Long>()
+            val names = ArrayList<String>()
+            m.window?.let { reg += p.base; reg += it.size; names += "regs" }
+            m.memories.forEachIndexed { i, r -> reg += p.memBases[i]; reg += r.size; names += m.def.memories[i].name }
+            u64("reg", *reg.toLongArray())
+            str("reg-names", *names.toTypedArray())
+            if (p.irqs.isNotEmpty()) {
+                u32("interrupts", *p.irqs.map { it.toLong() }.toLongArray())
+                u32("interrupt-parent", 2)
+            }
+            for (d in m.def.dtProps) {
+                val strs = d.values.filterIsInstance<EStr>()
+                if (strs.size == d.values.size) str(d.name, *strs.map { it.s }.toTypedArray())
+                else u32(d.name, *d.values.map { v -> m.evalConst(v) }.toLongArray())
+            }
+        }
     }
 
     fun buildDtb(initrdStart: Long = 0, initrdEnd: Long = 0): ByteArray {
@@ -346,6 +467,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
                     u32("interrupts", VIRTIO_IRQ.toLong())
                     u32("interrupt-parent", 2)
                 }
+                for (m in moduleList) moduleNode(this, m)
                 node("test@100000") {
                     str("compatible", "sifive,test1", "sifive,test0", "syscon")
                     u64("reg", SYSCON_BASE, 0x1000)
@@ -502,7 +624,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
             if (!uart.hasInput()) waitingForInput = true
         }
         advanceTime(n)
-        bus.tick()
+        tickDevices()
         if (checkToHost()) Unit
         if (rebootRequested) {
             rebootRequested = false
@@ -514,10 +636,23 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         return n
     }
 
+    private fun tickDevices() {
+        bus.tick()
+        for (m in moduleList) m.tick()
+    }
+
     /** Earliest pending timer compare value (mtimecmp or Sstc stimecmp), or -1 if none. */
     private fun nextTimerEvent(): Long {
         var n = clint.mtimecmp
         if ((cpu.menvcfg and Csr.MENVCFG_STCE) != 0L && java.lang.Long.compareUnsigned(cpu.stimecmp, n) < 0) n = cpu.stimecmp
+        val nsPerTick = 1_000_000_000L / TIMEBASE_HZ
+        for (m in moduleList) {
+            val d = m.nextDeadlineNs()
+            if (d >= 0) {
+                val t = (d + nsPerTick - 1) / nsPerTick
+                if (java.lang.Long.compareUnsigned(t, n) < 0) n = t
+            }
+        }
         return n
     }
 
@@ -546,8 +681,13 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
                     clint.update()
                     cpu.updateSstc(clint.mtime)
                 } else if (!uart.hasInput()) {
+                    for (m in moduleList) m.tick()
+                    if (cpu.wakeupPending()) return
                     if (thread == null) {
-                        halt("Hart is waiting for an interrupt that can never arrive (WFI)", null)
+                        if (moduleList.any { it.acceptsInput }) {
+                            // A user may still press a button / touch the screen: stop this run instead.
+                            pauseRequested = true; cpu.stopRequested = true
+                        } else halt("Hart is waiting for an interrupt that can never arrive (WFI)", null)
                     } else synchronized(lock) { lock.wait(5) }
                 }
             }
@@ -559,7 +699,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         val sleepNs = if (next == -1L || ticks <= 0) 5_000_000L else minOf(ticks * 100, 5_000_000L)
         if (sleepNs > 50_000) synchronized(lock) { lock.wait(sleepNs / 1_000_000, (sleepNs % 1_000_000).toInt()) }
         advanceTime(0)
-        bus.tick()
+        tickDevices()
     }
 
     /** Push console input (from a terminal) into the UART. */
@@ -601,7 +741,7 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         cpu.stopRequested = false
         cpu.step()
         advanceTime(1)
-        bus.tick()
+        tickDevices()
         checkToHost()
         if (state != MachineState.HALTED) state = MachineState.PAUSED
         listener?.onStateChanged(state, haltReason)

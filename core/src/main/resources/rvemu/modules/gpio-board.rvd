@@ -1,0 +1,39 @@
+# gpio-board.rvd: 8 LEDs and 4 push buttons, like a microcontroller dev board.
+#
+#   OUT        bit n drives LED n
+#   IN         bit n reads button n (1 = pressed)
+#   INT_EN     bit n enables an interrupt when button n is pressed
+#   INT_STATUS bit n is set on a press; write 1 to clear
+
+device "gpio-board" {
+    description "8 LEDs and 4 push buttons with press interrupts"
+    compatible "rvemu,gpio-board"
+    irq
+
+    register OUT        @ 0x00 : rw  { LED0[0], LED1[1], LED2[2], LED3[3], LED4[4], LED5[5], LED6[6], LED7[7] }
+    register IN         @ 0x04 : ro  { BTN0[0], BTN1[1], BTN2[2], BTN3[3] }
+    register INT_EN     @ 0x08 : rw
+    register INT_STATUS @ 0x0C : w1c
+
+    led led0 "0" color "red"    = OUT.LED0
+    led led1 "1" color "red"    = OUT.LED1
+    led led2 "2" color "yellow" = OUT.LED2
+    led led3 "3" color "yellow" = OUT.LED3
+    led led4 "4" color "green"  = OUT.LED4
+    led led5 "5" color "green"  = OUT.LED5
+    led led6 "6" color "blue"   = OUT.LED6
+    led led7 "7" color "blue"   = OUT.LED7
+
+    button b0 "A"
+    button b1 "B"
+    button b2 "C"
+    button b3 "D"
+
+    on button b0(down) { IN.BTN0 = down; if down { INT_STATUS |= 1 }; irq.set(INT_STATUS & INT_EN) }
+    on button b1(down) { IN.BTN1 = down; if down { INT_STATUS |= 2 }; irq.set(INT_STATUS & INT_EN) }
+    on button b2(down) { IN.BTN2 = down; if down { INT_STATUS |= 4 }; irq.set(INT_STATUS & INT_EN) }
+    on button b3(down) { IN.BTN3 = down; if down { INT_STATUS |= 8 }; irq.set(INT_STATUS & INT_EN) }
+
+    on write INT_STATUS { irq.set(INT_STATUS & INT_EN) }
+    on write INT_EN     { irq.set(INT_STATUS & INT_EN) }
+}

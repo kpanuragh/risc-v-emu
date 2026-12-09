@@ -1,0 +1,39 @@
+# sensors.rvd: an environment sensor board. Move the sliders in the app to change the readings.
+#
+#   TEMP       temperature in milli-degrees Celsius (signed)
+#   LIGHT      illuminance in lux
+#   TEMP_LIMIT interrupt when TEMP rises above this (milli-degrees, signed)
+
+device "sensors" {
+    description "Temperature and light sensors with a temperature alarm"
+    compatible "rvemu,sensors"
+    irq
+
+    slider temp "Temperature (°C)" min -40 max 125 init 22
+    slider light "Light (lux)" min 0 max 2000 init 300
+
+    register TEMP       @ 0x00 : ro
+    register LIGHT      @ 0x04 : ro
+    register TEMP_LIMIT @ 0x08 : rw reset 60000
+    register STATUS     @ 0x0C : w1c { OVER_TEMP[0] }
+
+    led alarm "Over temperature" color "red" = STATUS.OVER_TEMP
+
+    on reset {
+        TEMP = temp * 1000
+        LIGHT = light
+    }
+
+    on change temp {
+        TEMP = temp * 1000
+        # compare as signed 32-bit values
+        if (TEMP << 32 >> 32) > (TEMP_LIMIT << 32 >> 32) {
+            STATUS.OVER_TEMP = 1
+            irq.raise()
+        }
+    }
+
+    on change light { LIGHT = light }
+
+    on write STATUS { if !STATUS.OVER_TEMP { irq.lower() } }
+}

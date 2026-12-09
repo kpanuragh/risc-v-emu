@@ -9,6 +9,9 @@ import com.rvemu.core.TimeMode
 import com.rvemu.core.asm.Assembler
 import com.rvemu.core.debug.Disassembler
 import com.rvemu.core.debug.GdbServer
+import com.rvemu.core.hw.HwError
+import com.rvemu.core.hw.ModuleDef
+import com.rvemu.core.hw.ModuleLibrary
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -35,6 +38,16 @@ Options:
   --stats               Print instruction count and speed at exit
   --trace-traps         Log every trap (cause, pc, tval, privilege) to stderr
   -o <file>             With a .s input: write the assembled binary and exit
+
+Hardware modules (.rvd):
+  --module <m>[:K=V,..] Attach a module: a built-in name (see --list-modules) or a .rvd file,
+                        with optional parameter overrides, e.g. --module touch-lcd:WIDTH=480
+  --list-modules        List the built-in modules
+  --module-header       Print a C header with the attached modules' addresses and exit
+                        (--module-header=asm for assembler .equ lines)
+  --display             Open a window with the modules' screens, LEDs, buttons and sliders
+                        (mouse = touch, keyboard goes to keyboard modules)
+  --screenshot <file>   At exit, save the first display as a PNG
 """
 
 fun main(args: Array<String>) {
@@ -56,6 +69,10 @@ fun main(args: Array<String>) {
     var traceTraps = false
     var output: String? = null
     var program: String? = null
+    val moduleSpecs = ArrayList<String>()
+    var headerMode: String? = null
+    var display = false
+    var screenshot: String? = null
 
     var i = 0
     fun next(): String = args.getOrNull(++i) ?: run { System.err.println("Missing value for ${args[i - 1]}"); exitProcess(2) }
@@ -78,12 +95,21 @@ fun main(args: Array<String>) {
             "--stats" -> stats = true
             "--trace-traps" -> traceTraps = true
             "-o" -> output = next()
+            "--module" -> moduleSpecs += next()
+            "--list-modules" -> {
+                for (n in ModuleLibrary.names) println("%-12s %s".format(n, ModuleLibrary.load(n).description))
+                return
+            }
+            "--module-header" -> headerMode = "c"
+            "--module-header=asm" -> headerMode = "asm"
+            "--display" -> display = true
+            "--screenshot" -> screenshot = next()
             "-h", "--help" -> { println(USAGE); return }
             else -> if (a.startsWith("-")) { System.err.println("Unknown option $a"); exitProcess(2) } else program = a
         }
         i++
     }
-    if (program == null && bios == null && dumpDtb == null) { println(USAGE); exitProcess(2) }
+    if (program == null && bios == null && dumpDtb == null && headerMode == null) { println(USAGE); exitProcess(2) }
 
     val config = MachineConfig(
         ramSizeMb = ram,
@@ -93,6 +119,29 @@ fun main(args: Array<String>) {
         bootArgs = append,
     )
     val m = Machine(config)
+    for (spec in moduleSpecs) {
+        val (what, paramText) = spec.split(":", limit = 2).let { it[0] to it.getOrNull(1) }
+        val params = paramText?.split(",")?.filter { it.isNotBlank() }?.associate { kv ->
+            val (k, v) = kv.split("=", limit = 2).let { it[0].trim() to (it.getOrNull(1) ?: "1").trim() }
+            k to (if (v.startsWith("0x")) java.lang.Long.parseUnsignedLong(v.substring(2), 16) else v.toLong())
+        } ?: emptyMap()
+        try {
+            val def = if (what.endsWith(".rvd") || File(what).isFile) ModuleDef.parse(File(what).readText()) else ModuleLibrary.load(what)
+            val mod = m.attachModule(def, params = params)
+            val p = mod.placement!!
+            System.err.println("[rvemu] module ${mod.instanceName}: " +
+                (if (mod.window != null) "regs 0x%x".format(p.base) else "no regs") +
+                p.memBases.mapIndexed { i, b -> ", ${def.memories[i].name} 0x%x".format(b) }.joinToString("") +
+                (if (p.irqs.isNotEmpty()) ", irq ${p.irqs.joinToString()}" else ""))
+        } catch (e: HwError) {
+            System.err.println("$what: ${e.message}"); exitProcess(1)
+        }
+    }
+    if (moduleSpecs.isNotEmpty()) m.reset()
+    if (headerMode != null) {
+        m.modules.forEach { println(it.header(asm = headerMode == "asm")) }
+        return
+    }
     var symbols: Map<String, Long> = emptyMap()
     program?.let { p ->
         val f = File(p)
@@ -141,6 +190,7 @@ fun main(args: Array<String>) {
 
     m.listener = object : Machine.Listener {
         override fun onOutput(b: Int) { System.out.write(b); if (b == 10) System.out.flush() }
+        override fun onDeviceLog(module: String, message: String) { System.err.println("[$module] $message") }
     }
 
     // Raw terminal input forwarding
@@ -162,8 +212,26 @@ fun main(args: Array<String>) {
         val server = GdbServer(m, gdbPort)
         System.err.println("Waiting for GDB on port $gdbPort (target remote localhost:$gdbPort)")
         server.serveBlocking()
+    } else if (display) {
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+        DeviceWindow.open(m) { closed.set(true) }
+        m.start()
+        val deadline = if (timeout == Long.MAX_VALUE) Long.MAX_VALUE else System.currentTimeMillis() + timeout
+        while (!closed.get() && m.state == MachineState.RUNNING && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        m.pause()
     } else {
         m.runBlocking(maxInstr, timeout)
+    }
+    screenshot?.let { path ->
+        val d = m.modules.flatMap { it.displays }.firstOrNull()
+        if (d == null) System.err.println("[rvemu] --screenshot: no display attached") else {
+            val px = IntArray(d.width * d.height)
+            d.render(px)
+            val img = java.awt.image.BufferedImage(d.width, d.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            img.setRGB(0, 0, d.width, d.height, px, 0, d.width)
+            javax.imageio.ImageIO.write(img, "png", File(path))
+            System.err.println("[rvemu] saved ${d.width}x${d.height} screenshot to $path")
+        }
     }
     System.out.flush()
     val secs = (System.nanoTime() - start) / 1e9

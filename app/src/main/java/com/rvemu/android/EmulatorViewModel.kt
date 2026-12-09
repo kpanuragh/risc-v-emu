@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -19,6 +20,11 @@ import com.rvemu.core.asm.AsmMessage
 import com.rvemu.core.asm.Assembler
 import com.rvemu.core.asm.AssemblyResult
 import com.rvemu.core.debug.GdbServer
+import com.rvemu.core.hw.HwError
+import com.rvemu.core.hw.HwHost
+import com.rvemu.core.hw.HwModule
+import com.rvemu.core.hw.ModuleDef
+import com.rvemu.core.hw.ModuleLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,12 +71,25 @@ class EmulatorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private val diskFile = File(filesDir, "disk.img")
 
+    // ---- Hardware modules (.rvd) ----
+    /** Which module to attach: [source] is "lib:<name>" (built in) or "user:<file>.rvd" (app storage). */
+    data class ModuleSpec(val source: String, val params: Map<String, Long>) {
+        val displayName: String get() = source.substringAfter(':').removeSuffix(".rvd")
+    }
+
+    private val modulesDir = File(filesDir, "modules").apply { mkdirs() }
+    val moduleSpecs = mutableStateListOf<ModuleSpec>().apply { addAll(loadModuleSpecs()) }
+    /** Bumped whenever the set of attached modules changes. */
+    var modulesVersion by mutableLongStateOf(0L)
+        private set
+    val deviceLog = mutableStateListOf<String>()
+    var statusMessage by mutableStateOf<String?>(null)
+        private set
+
     // ---- Runtime state ----
     var machine: Machine = createMachine()
         private set
     var state by mutableStateOf(MachineState.STOPPED)
-        private set
-    var statusMessage by mutableStateOf<String?>(null)
         private set
     var mips by mutableStateOf(0.0)
         private set
@@ -147,8 +166,23 @@ class EmulatorViewModel(app: Application) : AndroidViewModel(app) {
                 bootArgs = bootArgs,
             ),
         )
+        for (spec in moduleSpecs) {
+            try {
+                val def = ModuleDef.parse(moduleSource(spec.source) ?: throw HwError(0, "module file not found"))
+                m.attachModule(def, params = spec.params)
+            } catch (e: HwError) {
+                statusMessage = "Module ${spec.displayName} not attached: ${e.message}"
+            }
+        }
+        if (m.modules.isNotEmpty()) m.reset()
         m.listener = object : Machine.Listener {
             override fun onOutput(b: Int) = terminal.write(b)
+            override fun onDeviceLog(module: String, message: String) {
+                viewModelScope.launch(Dispatchers.Main) {
+                    deviceLog.add("[$module] $message")
+                    if (deviceLog.size > 200) deviceLog.removeRange(0, deviceLog.size - 200)
+                }
+            }
             override fun onStateChanged(state: MachineState, reason: String?) {
                 viewModelScope.launch(Dispatchers.Main) {
                     this@EmulatorViewModel.state = state
@@ -503,6 +537,140 @@ class EmulatorViewModel(app: Application) : AndroidViewModel(app) {
         persistSource()
         stopGdb()
         machine.close()
+    }
+
+    // =====================================================================
+    // Hardware modules
+    // =====================================================================
+
+    private fun loadModuleSpecs(): List<ModuleSpec> =
+        (prefs.getString("modules", "") ?: "").lines().filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            val params = parts.getOrNull(1)?.split(',')?.filter { it.contains('=') }?.associate {
+                it.substringBefore('=') to (it.substringAfter('=').toLongOrNull() ?: 0L)
+            } ?: emptyMap()
+            ModuleSpec(parts[0], params)
+        }
+
+    private fun saveModuleSpecs() {
+        prefs.edit().putString("modules", moduleSpecs.joinToString("\n") { s ->
+            s.source + "\t" + s.params.entries.joinToString(",") { "${it.key}=${it.value}" }
+        }).apply()
+    }
+
+    fun libraryModules(): List<String> = ModuleLibrary.names
+
+    fun userModules(): List<String> = modulesDir.list()?.filter { it.endsWith(".rvd") }?.sorted() ?: emptyList()
+
+    fun moduleSource(source: String): String? = when {
+        source.startsWith("lib:") -> ModuleLibrary.source(source.substringAfter(':'))
+        source.startsWith("user:") -> File(modulesDir, source.substringAfter(':')).takeIf { it.isFile }?.readText()
+        else -> null
+    }
+
+    /** Parse a module source; returns (definition, null) or (null, error message). */
+    fun parseModule(text: String): Pair<ModuleDef?, String?> = try {
+        val def = ModuleDef.parse(text)
+        HwModule(def, "check", emptyMap(), object : HwHost {
+            override fun nowNs() = 0L
+            override fun setIrq(line: Int, level: Boolean) {}
+            override fun busRead(addr: Long, width: Int) = 0L
+            override fun busWrite(addr: Long, width: Int, value: Long) {}
+            override fun log(module: String, message: String) {}
+        })
+        def to null
+    } catch (e: HwError) {
+        null to (e.message ?: "error")
+    }
+
+    /** Attach a module and reset the machine. Returns an error message, or null on success. */
+    fun attachModule(source: String, params: Map<String, Long>): String? {
+        val text = moduleSource(source) ?: return "Module not found"
+        return try {
+            val def = ModuleDef.parse(text)
+            stopGdb()
+            machine.pause()
+            val mod = machine.attachModule(def, params = params)
+            machine.reset()
+            moduleSpecs += ModuleSpec(source, params)
+            saveModuleSpecs()
+            modulesVersion++; debugTick++
+            val p = mod.placement!!
+            statusMessage = "Attached ${mod.instanceName}" +
+                (if (mod.window != null) " at 0x${p.base.toString(16)}" else "") +
+                (if (p.irqs.isNotEmpty()) ", irq ${p.irqs.joinToString()}" else "") + ". Machine reset."
+            null
+        } catch (e: HwError) {
+            e.message ?: "error"
+        }
+    }
+
+    fun detachModule(index: Int) {
+        val mod = machine.modules.getOrNull(index) ?: return
+        stopGdb()
+        machine.pause()
+        machine.detachModule(mod)
+        machine.reset()
+        if (index < moduleSpecs.size) moduleSpecs.removeAt(index)
+        saveModuleSpecs()
+        modulesVersion++; debugTick++
+        statusMessage = "Detached ${mod.instanceName}. Machine reset."
+    }
+
+    /** Re-attach every module (e.g. after editing a module file). */
+    fun reloadModules() {
+        val specs = moduleSpecs.toList()
+        stopGdb()
+        machine.pause()
+        machine.detachAllModules()
+        val errors = ArrayList<String>()
+        for (s in specs) {
+            try {
+                machine.attachModule(ModuleDef.parse(moduleSource(s.source) ?: throw HwError(0, "file not found")), params = s.params)
+            } catch (e: HwError) {
+                errors += "${s.displayName}: ${e.message}"
+            }
+        }
+        machine.reset()
+        modulesVersion++; debugTick++
+        statusMessage = if (errors.isEmpty()) "Modules reloaded. Machine reset." else "Not attached: " + errors.joinToString("; ")
+    }
+
+    fun saveUserModule(fileName: String, text: String): String {
+        val name = fileName.trim().replace(Regex("[^A-Za-z0-9_.-]"), "_").let { if (it.endsWith(".rvd")) it else "$it.rvd" }
+        File(modulesDir, name).writeText(text)
+        return name
+    }
+
+    fun deleteUserModule(name: String) {
+        File(modulesDir, name).delete()
+    }
+
+    fun importModule(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { String(readUri(uri), Charsets.UTF_8) }
+                val name = saveUserModule(displayName(uri) ?: "module.rvd", text)
+                val err = parseModule(text).second
+                statusMessage = if (err == null) "Imported $name" else "Imported $name (it has an error: $err)"
+                modulesVersion++
+            } catch (e: Exception) {
+                statusMessage = "Import failed: ${e.message}"
+            }
+        }
+    }
+
+    fun exportText(uri: Uri, text: String) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                }
+                statusMessage = "Saved"
+            } catch (e: Exception) {
+                statusMessage = "Save failed: ${e.message}"
+            }
+        }
     }
 
     companion object {

@@ -1,0 +1,25 @@
+# framebuffer.rvd: a plain linear frame buffer described as "simple-framebuffer" in the
+# device tree, so Linux (simplefb / simpledrm) can use it as a console without a driver.
+# 32-bit pixels: byte 0 blue, byte 1 green, byte 2 red, byte 3 unused.
+
+device "framebuffer" {
+    description "Linear 640x480 XRGB8888 frame buffer (Linux simple-framebuffer)"
+    compatible "simple-framebuffer"
+
+    param WIDTH = 640
+    param HEIGHT = 480
+
+    memory fb WIDTH * HEIGHT * 4
+
+    display screen {
+        width WIDTH
+        height HEIGHT
+        format xrgb8888
+        source fb
+    }
+
+    dt "width" = WIDTH
+    dt "height" = HEIGHT
+    dt "stride" = WIDTH * 4
+    dt "format" = "a8r8g8b8"
+}
