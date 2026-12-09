@@ -235,6 +235,9 @@ class Machine(val config: MachineConfig = MachineConfig()) : AutoCloseable {
         cpu.reset(BOOTROM_BASE)
         cpu.hartId = 0
         clint.mtime = 0
+        // Convenience (not architectural): give directly-booted programs a usable stack just
+        // below the device tree, so small assembly programs can call functions right away.
+        if (firmware == null) cpu.x[2] = dtbAddr
         if (config.bootMode == BootMode.SUPERVISOR_SBI && firmware == null) {
             // Built-in SBI: enter the kernel in S-mode directly, as OpenSBI would.
             cpu.pc = progEntry
