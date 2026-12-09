@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+/examples/**/*.o
+/examples/**/*.elf
+/examples/**/*.bin
+!/app/src/main/assets/**
